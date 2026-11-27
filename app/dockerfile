@@ -1,0 +1,33 @@
+# [수정] 실제 운영 환경에서는 Base Image를 검증한 digest로 고정하는 것을 권장.
+# [환경별 수정] 언어/런타임 버전. CI setup-python과 requirements 호환성 확인; 운영 digest 고정 검토.
+FROM python:3.12-slim
+
+# [고정] Python 로그 버퍼링 방지 / 불필요한 pyc 파일 비활성화
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# [프로젝트별 수정] 컨테이너 작업 경로. 앱 파일 복사 경로와 gunicorn 모듈 위치 일치.
+WORKDIR /app
+
+# [고정] 런타임 의존성 설치. 일반 사용자는 패키지 설치 권한이 필요 없다.
+# [프로젝트별 수정] 새 앱의 의존성 파일. requirements 파일과 이름 일치.
+COPY requirements.txt ./
+# [보안/운영 주의] 의존성 설치 및 non-root 계정 생성. UID/GID 변경 시 Kubernetes securityContext와 일치.
+RUN pip install --no-cache-dir -r requirements.txt \
+    && groupadd --gid 10001 appgroup \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin appuser
+
+# [프로젝트별 수정] 앱 소스 복사 대상. 파일 추가 시 패키지/모듈도 복사; 비밀 파일은 제외.
+COPY --chown=10001:10001 app.py ./
+
+# [고정] non-root 실행 및 Flask/Gunicorn 포트
+# [리소스 참조] k8s/deployment.yaml 및 Helm deployment.yaml의 runAsUser/runAsGroup 10001과 일치.
+USER 10001:10001
+# [프로젝트별 수정] 포트 문서화. app/app.py의 port, Dockerfile EXPOSE 및 Gunicorn --bind, k8s containerPort, Helm service.targetPort, CI/Docker 포트 매핑과 검증 URL을 일치시킨다. Service port 80은 별개.
+EXPOSE 5000
+
+# [수정] 진짜 공유 DB가 없으므로 실습 시 1 worker를 써서 주문 데이터 불일치를 최소화한다.
+# [운영] stateless API + 외부 저장소로 바꾼 뒤 worker 수를 늘린다.
+# [프로젝트별 수정] Gunicorn 모듈 app:app = app.py의 app 객체. 새 모듈/포트/worker/threads/timeout 요구에 맞게 조정. app/app.py의 port, Dockerfile EXPOSE 및 Gunicorn --bind, k8s containerPort, Helm service.targetPort, CI/Docker 포트 매핑과 검증 URL을 일치시킨다. Service port 80은 별개.
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "2", "--timeout", "30", "app:app"]

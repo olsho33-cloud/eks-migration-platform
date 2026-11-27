@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: Service
+
+metadata:
+  # [리소스 참조] _helpers.tpl의 fullname 함수.
+  # Ingress backend.service.name과 일치한다.
+  name: {{ include "orders-api.fullname" . }}
+
+  namespace: {{ .Release.Namespace }}
+
+spec:
+  # [리소스 참조] values.yaml의 service.type.
+  type: {{ .Values.service.type }}
+
+  selector:
+    # [리소스 참조]
+    # Deployment의 Pod labels와 동일한 함수 사용.
+    {{- include "orders-api.selectorLabels" . | nindent 4 }}
+
+  ports:
+    - name: http
+
+      # [리소스 참조] values.yaml의 service.port.
+      # Ingress가 이 포트를 참조한다.
+      port: {{ .Values.service.port }}
+
+      # [리소스 참조]
+      # Deployment containers.ports[].name과 일치.
+      targetPort: {{ .Values.container.portName }}

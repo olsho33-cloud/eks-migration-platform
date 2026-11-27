@@ -1,0 +1,22 @@
+# [환경별 수정]
+# 실습 환경에서는 Metrics Server 1개를 실행한다.
+# 운영 환경에서는 고가용성 구성을 고려한다.
+replicas: 1
+
+# [보안 주의]
+# kubelet TLS 인증서 검증을 비활성화하지 않는다.
+# 인증서 오류가 발생하면 원인을 먼저 확인한다.
+args:
+  - --kubelet-preferred-address-types=InternalIP,Hostname
+  - --kubelet-use-node-status-port
+  - --metric-resolution=15s
+
+# [환경별 수정]
+# Metrics Server 자체의 CPU 및 메모리 할당량.
+resources:
+  requests:
+    cpu: 100m
+    memory: 200Mi
+  limits:
+    cpu: 200m
+    memory: 300Mi

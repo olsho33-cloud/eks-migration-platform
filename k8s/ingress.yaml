@@ -1,0 +1,81 @@
+# ============================================================
+# AWS Application Load Balancer Ingress
+# ============================================================
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+
+metadata:
+  # [프로젝트별 수정]
+  # Ingress 리소스 이름.
+  name: orders-api
+
+  # [리소스 참조]
+  # k8s/namespace.yaml의 metadata.name.
+  namespace: orders
+
+  annotations:
+
+    # [환경별 수정]
+    # internet-facing: 인터넷 접근용 ALB.
+    # internal: VPC 내부 접근용 ALB.
+    alb.ingress.kubernetes.io/scheme: internet-facing
+
+    # [리소스 참조]
+    # Pod IP를 Target Group에 직접 등록한다.
+    # ClusterIP Service와 함께 사용할 수 있다.
+    alb.ingress.kubernetes.io/target-type: ip
+
+    # [프로젝트별 수정]
+    # AWS 콘솔에서 확인할 ALB 이름.
+    alb.ingress.kubernetes.io/load-balancer-name: eks-migration-orders-alb
+
+    # [보안 주의]
+    # 실습용 HTTP Listener.
+    # 운영 환경에서는 ACM 인증서 및 HTTPS 사용 권장.
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+
+    # [보안 주의]
+    # 현재 공인 IPv4 주소에서만 접근을 허용한다.
+    # 공인 IP가 변경되면 수정 후 다시 apply한다.
+    alb.ingress.kubernetes.io/inbound-cidrs: "180.68.220.27/32"
+
+    # [리소스 참조]
+    # Flask 애플리케이션의 /health 엔드포인트.
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+
+    # Pod의 실제 트래픽 포트로 Health Check 수행.
+    alb.ingress.kubernetes.io/healthcheck-port: traffic-port
+
+    # HTTP 200 응답을 정상 상태로 판단한다.
+    alb.ingress.kubernetes.io/success-codes: "200"
+
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "15"
+    alb.ingress.kubernetes.io/healthcheck-timeout-seconds: "5"
+    alb.ingress.kubernetes.io/healthy-threshold-count: "2"
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
+
+spec:
+
+  # [리소스 참조]
+  # AWS Load Balancer Controller의 IngressClass 이름.
+  ingressClassName: alb
+
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+
+            backend:
+              service:
+
+                # [리소스 참조]
+                # k8s/service.yaml의 metadata.name.
+                name: orders-api
+
+                port:
+                  # [리소스 참조]
+                  # k8s/service.yaml의 spec.ports[].port.
+                  # Container Port 5000이 아니라 Service Port 80.
+                  number: 80

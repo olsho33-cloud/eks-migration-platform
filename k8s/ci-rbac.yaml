@@ -1,0 +1,164 @@
+# ============================================================
+# GitHub Actions - Kubernetes RBAC
+# ============================================================
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  # [프로젝트별 수정]
+  name: orders-deployer
+
+  # [리소스 참조]
+  # k8s/namespace.yaml에서 생성한 Namespace.
+  # 해당 Namespace 내부에서만 권한이 유효하다.
+  namespace: orders
+
+rules:
+  # ==========================================================
+  # Deployment 관리 권한
+  # ==========================================================
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+
+  # ReplicaSet 조회 및 배포 상태 확인.
+  # 직접 생성하거나 삭제할 권한은 부여하지 않는다.
+  - apiGroups:
+      - apps
+    resources:
+      - replicasets
+    verbs:
+      - get
+      - list
+      - watch
+
+  # ==========================================================
+  # Service 관리 권한
+  # ==========================================================
+  - apiGroups:
+      - ""
+    resources:
+      - services
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+
+  # ==========================================================
+  # Helm Release 저장 및 관리
+  # ==========================================================
+  # Helm 3는 기본적으로 Kubernetes Secret에
+  # Release 및 Revision 정보를 저장한다.
+  #
+  # [보안 주의]
+  # 이 권한은 orders Namespace의 다른 Secret에도 적용된다.
+  # 민감한 Secret이 있는 운영 환경에서는 별도 설계가 필요하다.
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+
+  # ==========================================================
+  # Ingress 관리 권한
+  # ==========================================================
+  - apiGroups:
+      - networking.k8s.io
+    resources:
+      - ingresses
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+
+  # ==========================================================
+  # HPA 관리 권한
+  # ==========================================================
+  - apiGroups:
+      - autoscaling
+    resources:
+      - horizontalpodautoscalers
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+
+  # ==========================================================
+  # 배포 상태 및 장애 원인 확인
+  # ==========================================================
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+      - events
+    verbs:
+      - get
+      - list
+      - watch
+
+  # Pod 로그 조회.
+  - apiGroups:
+      - ""
+    resources:
+      - pods/log
+    verbs:
+      - get
+
+---
+# ============================================================
+# RoleBinding
+# ============================================================
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: orders-deployer-binding
+  namespace: orders
+
+subjects:
+  - kind: Group
+
+    # [리소스 참조]
+    # infra/environments/dev/min.tf의
+    # aws_eks_access_entry.github 리소스에서 지정한
+    # kubernetes_groups = ["orders-deployers"] 값과 일치해야 한다.
+    name: orders-deployers
+
+    apiGroup: rbac.authorization.k8s.io
+
+roleRef:
+  kind: Role
+
+  # [리소스 참조]
+  # 위에서 생성한 Role의 metadata.name 값.
+  name: orders-deployer
+
+  apiGroup: rbac.authorization.k8s.io

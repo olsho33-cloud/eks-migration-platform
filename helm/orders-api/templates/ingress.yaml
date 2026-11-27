@@ -1,0 +1,39 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+
+metadata:
+  # [리소스 참조] _helpers.tpl의 fullname 함수.
+  name: {{ include "orders-api.fullname" . }}
+
+  namespace: {{ .Release.Namespace }}
+
+  annotations:
+    # [리소스 참조]
+    # values-dev.yaml의 ingress.annotations.
+    # ALB 이름, 접근 CIDR, Health Check 등을 설정한다.
+    {{- toYaml .Values.ingress.annotations | nindent 4 }}
+
+spec:
+  # [리소스 참조]
+  # values.yaml의 ingress.className.
+  # AWS Load Balancer Controller의 IngressClass와 일치.
+  ingressClassName: {{ .Values.ingress.className }}
+
+  rules:
+    - http:
+        paths:
+          - path: {{ .Values.ingress.path }}
+            pathType: {{ .Values.ingress.pathType }}
+
+            backend:
+              service:
+                # [리소스 참조]
+                # templates/service.yaml의 metadata.name.
+                name: {{ include "orders-api.fullname" . }}
+
+                port:
+                  # [리소스 참조]
+                  # values.yaml의 service.port.
+                  number: {{ .Values.service.port }}
+{{- end }}

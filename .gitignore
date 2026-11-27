@@ -76,3 +76,12 @@ kubeconfig.*
 .idea/
 .DS_Store
 Thumbs.db
+
+# 중복 애플리케이션 파일
+/app.py
+
+# 비활성 GitHub Actions Workflow
+/.github/workflows/*.disabled
+
+# 내용 확인 전까지 임시 제외
+/infra/modules/eks/access_entries

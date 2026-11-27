@@ -1,0 +1,18 @@
+# [유지 권장] Helm 3 이상에서 사용하는 Chart API 버전.
+apiVersion: v2
+
+# [프로젝트별 수정] 애플리케이션 Chart 이름.
+name: orders-api
+
+description: Secure Orders API on Amazon EKS
+
+# 설치 가능한 애플리케이션 Chart임을 의미한다.
+type: application
+
+# [버전 관리] Helm Chart 자체의 버전.
+# 템플릿이나 Chart 설정을 변경하면 증가시킨다.
+version: 0.1.1
+
+# [버전 관리] 애플리케이션 버전 정보.
+# 실제 배포 이미지는 values.yaml의 image.tag가 결정한다.
+appVersion: "v1"

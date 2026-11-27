@@ -1,0 +1,41 @@
+# [리소스 참조]
+# Terraform output ecr_repository_url에서 가져온 주소.
+image:
+  repository: "654740195508.dkr.ecr.ap-northeast-2.amazonaws.com/eks-migration-platform-orders-api"
+  tag: "v1"
+
+replicaCount: 2
+
+ingress:
+  enabled: true
+  className: alb
+
+  annotations:
+    # 기존 Ingress와 동일한 설정을 유지한다.
+    alb.ingress.kubernetes.io/scheme: internet-facing
+
+    # Pod IP를 Target Group에 직접 등록한다.
+    alb.ingress.kubernetes.io/target-type: ip
+
+    # [리소스 참조]
+    # 현재 생성된 AWS ALB 이름과 일치해야 한다.
+    alb.ingress.kubernetes.io/load-balancer-name: eks-migration-orders-alb
+
+    # [보안 주의]
+    # 실습용 HTTP. 운영 환경에서는 HTTPS 적용 권장.
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+
+    # 기존 Ingress의 접근 허용 CIDR을 유지한다.
+    alb.ingress.kubernetes.io/inbound-cidrs: "180.68.220.27/32"
+
+    # [리소스 참조] Flask의 /health 엔드포인트.
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/healthcheck-port: traffic-port
+    alb.ingress.kubernetes.io/success-codes: "200"
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "15"
+    alb.ingress.kubernetes.io/healthcheck-timeout-seconds: "5"
+    alb.ingress.kubernetes.io/healthy-threshold-count: "2"
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
+
+autoscaling:
+  enabled: true

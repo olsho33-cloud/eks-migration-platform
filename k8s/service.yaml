@@ -1,0 +1,23 @@
+# [프로젝트별 수정] 이 파일은 원본 EKS 실습의 orders 앱 예시. 프로젝트 변경 시 아래 표시된 값과 연결 파일을 함께 변경.
+# [유지 권장] raw YAML과 Helm이 같은 앱 리소스를 동시에 소유하지 않도록 한다.
+
+# [유지 권장] Kubernetes API 그룹/버전. 클러스터 지원 API로만 변경.
+apiVersion: v1
+# [유지 권장] 리소스 종류. 다른 종류로 변경하면 spec 구조도 달라진다.
+kind: Service
+metadata:
+  # [프로젝트별 수정] 앱/리소스 이름. k8s Deployment/Service/Ingress 이름, Service selector와 Pod labels, Helm fullnameOverride/Chart/Release, CI 및 스크립트 명령의 이름을 함께 확인.
+  name: orders-api
+  # [리소스 참조] k8s/namespace.yaml metadata.name. [프로젝트별 수정] k8s/deployment.yaml, service.yaml, ingress.yaml, ci-rbac.yaml의 metadata.namespace; Helm -n/--namespace; deploy-eks.yml; kind-up.sh, verify-rollout.sh, cleanup.sh; README/배포 명령도 함께 변경.
+  namespace: orders
+spec:
+  type: ClusterIP # [고정] 외부 접근은 Ingress/ALB로 처리
+  selector:
+    # [리소스 참조] Deployment spec.selector.matchLabels.app = Pod template.metadata.labels.app = Service spec.selector.app. [프로젝트별 수정] 세 곳을 같이 변경; 기존 Deployment selector는 불변.
+    app: orders-api # [연결] deployment.yaml Pod template.metadata.labels.app 값과 일치
+  ports:
+    - name: http
+      # [프로젝트별 수정] Service 포트. Ingress backend port.number, port-forward 대상 포트와 함께 변경.
+      port: 80 # Service 내부 포트
+      # [리소스 참조] Deployment containers.ports[].name=http (실제 앱 포트). 이름을 바꾸면 probes도 변경.
+      targetPort: http # [연결] deployment.yaml의 container.ports[].name: http (=5000)

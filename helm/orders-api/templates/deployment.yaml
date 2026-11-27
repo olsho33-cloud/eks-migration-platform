@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  # [리소스 참조] _helpers.tpl의 fullname 함수.
+  name: {{ include "orders-api.fullname" . }}
+
+  # [리소스 참조] helm 명령어의 --namespace 값.
+  namespace: {{ .Release.Namespace }}
+
+spec:
+  # HPA가 활성화되면 HPA가 복제본 수를 관리한다.
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+
+  selector:
+    matchLabels:
+      # [리소스 참조]
+      # _helpers.tpl의 selectorLabels 함수.
+      {{- include "orders-api.selectorLabels" . | nindent 6 }}
+
+  template:
+    metadata:
+      labels:
+        # Deployment selector 및 Service selector와 일치.
+        {{- include "orders-api.selectorLabels" . | nindent 8 }}
+
+    spec:
+      # AWS/Kubernetes API 접근이 필요 없는 앱이므로
+      # ServiceAccount Token 자동 마운트를 차단한다.
+      automountServiceAccountToken: false
+
+      # [리소스 참조] values.yaml의 podSecurityContext.
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+
+      containers:
+        - name: {{ include "orders-api.fullname" . }}
+
+          # [리소스 참조]
+          # values.yaml 또는 values-dev.yaml의
+          # image.repository와 image.tag를 조합한다.
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          ports:
+            # [리소스 참조] values.yaml의 container.port.
+            - containerPort: {{ .Values.container.port }}
+
+              # Service targetPort와 Probe가 참조한다.
+              name: {{ .Values.container.portName }}
+
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.startup.path }}
+              port: {{ .Values.container.portName }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: {{ .Values.container.portName }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: {{ .Values.container.portName }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+
+          # [리소스 참조] values.yaml의 resources.
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+
+          # [리소스 참조] values.yaml의 securityContext.
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+
+          volumeMounts:
+            # [리소스 참조] 아래 volumes의 tmp 이름.
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        # 읽기 전용 Root Filesystem 환경에서
+        # Gunicorn 임시 파일을 위한 쓰기 가능 영역.
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,137 @@
+# ============================================================
+# 애플리케이션 기본 설정
+# ============================================================
+
+# [프로젝트별 수정]
+# 기존 Deployment, Service, Ingress 이름과 일치해야 한다.
+fullnameOverride: orders-api
+
+# [환경별 수정]
+# HPA가 비활성화된 경우 Deployment의 replicas로 사용된다.
+replicaCount: 2
+
+image:
+  # [환경별 수정]
+  # EKS에서는 values-dev.yaml에서 ECR 주소로 덮어쓴다.
+  repository: orders-api
+
+  # [배포 시 수정]
+  # ECR에 실제 존재하는 이미지 태그를 사용한다.
+  tag: "v1"
+
+  # 변경되지 않는 고유 이미지 태그 사용을 권장한다.
+  pullPolicy: IfNotPresent
+
+# ============================================================
+# 컨테이너 설정
+# ============================================================
+
+container:
+  # [리소스 참조]
+  # Flask/Gunicorn 실행 포트 및 Dockerfile EXPOSE와 일치.
+  port: 5000
+
+  # Service targetPort와 Probe에서 참조하는 포트 이름.
+  portName: http
+
+# ============================================================
+# Kubernetes Service
+# ============================================================
+
+service:
+  # [유지 권장]
+  # 외부 트래픽은 ALB Ingress를 통해 처리한다.
+  type: ClusterIP
+
+  # [리소스 참조]
+  # Ingress backend.service.port.number에서 참조한다.
+  port: 80
+
+# ============================================================
+# 컨테이너 리소스
+# ============================================================
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+# ============================================================
+# Pod 보안 설정
+# ============================================================
+
+podSecurityContext:
+  runAsNonRoot: true
+
+  # [리소스 참조]
+  # Dockerfile의 appuser UID/GID와 일치해야 한다.
+  runAsUser: 10001
+  runAsGroup: 10001
+
+  seccompProfile:
+    type: RuntimeDefault
+
+# ============================================================
+# 컨테이너 보안 설정
+# ============================================================
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+
+  capabilities:
+    drop:
+      - ALL
+
+# ============================================================
+# Health Check
+# ============================================================
+
+probes:
+  startup:
+    path: /health
+    periodSeconds: 3
+    failureThreshold: 20
+
+  liveness:
+    path: /health
+    periodSeconds: 10
+
+  readiness:
+    path: /ready
+    periodSeconds: 5
+
+# ============================================================
+# Ingress
+# ============================================================
+
+ingress:
+  # 기본값에서는 외부 ALB 생성을 방지한다.
+  enabled: false
+
+  # [리소스 참조]
+  # AWS Load Balancer Controller의 IngressClass 이름.
+  className: alb
+
+  annotations: {}
+
+  path: /
+  pathType: Prefix
+
+# ============================================================
+# Horizontal Pod Autoscaler
+# ============================================================
+
+autoscaling:
+  # Metrics Server 설치 후 활성화한다.
+  enabled: false
+
+  minReplicas: 2
+  maxReplicas: 4
+
+  # CPU requests 대비 평균 사용률 기준.
+  targetCPUUtilizationPercentage: 60

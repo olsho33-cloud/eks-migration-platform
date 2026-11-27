@@ -1,0 +1,97 @@
+# [프로젝트별 수정] 이 파일은 원본 EKS 실습의 orders 앱 예시. 프로젝트 변경 시 아래 표시된 값과 연결 파일을 함께 변경.
+# [유지 권장] raw YAML과 Helm이 같은 앱 리소스를 동시에 소유하지 않도록 한다.
+
+# [실습] kind 단계에서 적용할 기본 Deployment.
+# [중요] Helm으로 전환하기 전에 이 Deployment/Service/Ingress를 삭제한다.
+# [유지 권장] Kubernetes API 그룹/버전. 클러스터 지원 API로만 변경.
+apiVersion: apps/v1
+# [유지 권장] 리소스 종류. 다른 종류로 변경하면 spec 구조도 달라진다.
+kind: Deployment
+metadata:
+  # [프로젝트별 수정] 앱/리소스 이름. k8s Deployment/Service/Ingress 이름, Service selector와 Pod labels, Helm fullnameOverride/Chart/Release, CI 및 스크립트 명령의 이름을 함께 확인.
+  name: orders-api
+  # [리소스 참조] k8s/namespace.yaml metadata.name. [프로젝트별 수정] k8s/deployment.yaml, service.yaml, ingress.yaml, ci-rbac.yaml의 metadata.namespace; Helm -n/--namespace; deploy-eks.yml; kind-up.sh, verify-rollout.sh, cleanup.sh; README/배포 명령도 함께 변경.
+  namespace: orders
+spec:
+  # [환경별 수정] Pod 복제 수. 노드 여유/비용 및 앱 상태 공유 여부에 맞게 설정.
+  replicas: 2 # [수정] kind PC 성능이 부족하면 1로 조정.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # [환경별 수정] Probe/롤링 업데이트 타이밍·가용성 기준. 앱 시작 시간과 용량을 고려.
+      maxSurge: 1
+      # [환경별 수정] Probe/롤링 업데이트 타이밍·가용성 기준. 앱 시작 시간과 용량을 고려.
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      # [리소스 참조] Deployment spec.selector.matchLabels.app = Pod template.metadata.labels.app = Service spec.selector.app. [프로젝트별 수정] 세 곳을 같이 변경; 기존 Deployment selector는 불변.
+      app: orders-api
+  template:
+    metadata:
+      labels:
+        # [리소스 참조] Deployment spec.selector.matchLabels.app = Pod template.metadata.labels.app = Service spec.selector.app. [프로젝트별 수정] 세 곳을 같이 변경; 기존 Deployment selector는 불변.
+        app: orders-api
+    spec:
+      # [보안/운영 주의] 최소 권한/비root/읽기 전용 기본값 유지. 앱의 실제 권한·쓰기 경로 요구를 검토.
+      automountServiceAccountToken: false # AWS API를 호출하지 않는 앱에는 필요 없다.
+      securityContext:
+        # [보안/운영 주의] 최소 권한/비root/읽기 전용 기본값 유지. 앱의 실제 권한·쓰기 경로 요구를 검토.
+        runAsNonRoot: true
+        # [리소스 참조] app/Dockerfile USER/groupadd/useradd의 UID/GID 10001과 일치.
+        runAsUser: 10001 # Dockerfile의 appuser UID와 연결
+        # [리소스 참조] app/Dockerfile USER/groupadd/useradd의 UID/GID 10001과 일치.
+        runAsGroup: 10001
+        # [보안/운영 주의] 최소 권한/비root/읽기 전용 기본값 유지. 앱의 실제 권한·쓰기 경로 요구를 검토.
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        # [프로젝트별 수정] 앱/리소스 이름. k8s Deployment/Service/Ingress 이름, Service selector와 Pod labels, Helm fullnameOverride/Chart/Release, CI 및 스크립트 명령의 이름을 함께 확인.
+        - name: orders-api
+          # [프로젝트별 수정] 로컬 이미지 이름/태그. kind-up.sh docker build/load와 동일. EKS에서는 ECR URI:태그로 교체.
+          image: orders-api:v1 # [수정] EKS에서는 <ACCOUNT>.dkr.ecr.../repo:tag
+          # [유지 권장] kind에 load한 이미지 사용. ECR 불변 SHA 태그 사용 권장.
+          imagePullPolicy: IfNotPresent # kind load docker-image와 연결
+          ports:
+            - containerPort: 5000 # app/Dockerfile의 EXPOSE 5000과 연결
+              # [리소스 참조] 포트 이름 http; Service targetPort 및 probes의 named port와 일치.
+              name: http
+          startupProbe:
+            # [프로젝트별 수정] app/app.py의 실제 라우트와 k8s probes, Helm probes.*, Ingress healthcheck-path, CI 및 health-check.sh의 URL이 일치해야 한다.
+            httpGet: {path: /health, port: http}
+            # [환경별 수정] Probe/롤링 업데이트 타이밍·가용성 기준. 앱 시작 시간과 용량을 고려.
+            periodSeconds: 3
+            # [환경별 수정] Probe/롤링 업데이트 타이밍·가용성 기준. 앱 시작 시간과 용량을 고려.
+            failureThreshold: 20
+          livenessProbe:
+            # [프로젝트별 수정] app/app.py의 실제 라우트와 k8s probes, Helm probes.*, Ingress healthcheck-path, CI 및 health-check.sh의 URL이 일치해야 한다.
+            httpGet: {path: /health, port: http}
+            # [환경별 수정] Probe/롤링 업데이트 타이밍·가용성 기준. 앱 시작 시간과 용량을 고려.
+            periodSeconds: 10
+          readinessProbe:
+            # [프로젝트별 수정] app/app.py의 실제 라우트와 k8s probes, Helm probes.*, Ingress healthcheck-path, CI 및 health-check.sh의 URL이 일치해야 한다.
+            httpGet: {path: /ready, port: http}
+            # [환경별 수정] Probe/롤링 업데이트 타이밍·가용성 기준. 앱 시작 시간과 용량을 고려.
+            periodSeconds: 5
+          resources:
+            # [환경별 수정] Pod CPU/메모리 요구/상한. 실제 측정과 노드 수에 맞게 조정.
+            requests: {cpu: 50m, memory: 64Mi}
+            # [환경별 수정] Pod CPU/메모리 요구/상한. 실제 측정과 노드 수에 맞게 조정.
+            limits: {cpu: 250m, memory: 256Mi}
+          securityContext:
+            # [보안/운영 주의] 최소 권한/비root/읽기 전용 기본값 유지. 앱의 실제 권한·쓰기 경로 요구를 검토.
+            allowPrivilegeEscalation: false
+            # [보안/운영 주의] 최소 권한/비root/읽기 전용 기본값 유지. 앱의 실제 권한·쓰기 경로 요구를 검토.
+            readOnlyRootFilesystem: true
+            capabilities:
+              # [보안/운영 주의] 최소 권한/비root/읽기 전용 기본값 유지. 앱의 실제 권한·쓰기 경로 요구를 검토.
+              drop: [ALL]
+          volumeMounts:
+            # [리소스 참조] volumes와 volumeMounts의 이름 일치. /tmp writable 영역.
+            - name: tmp
+              # [프로젝트별 수정] 앱이 실제로 쓰는 경로. 읽기 전용 rootfs 사용 시 필요한 경로만 writable mount.
+              mountPath: /tmp # Gunicorn 임시 파일을 위해 writable 영역 확보
+      volumes:
+        # [리소스 참조] volumes와 volumeMounts의 이름 일치. /tmp writable 영역.
+        - name: tmp
+          # [보안/운영 주의] Pod 생명주기 임시 저장소. 영구 데이터 저장 금지.
+          emptyDir: {}

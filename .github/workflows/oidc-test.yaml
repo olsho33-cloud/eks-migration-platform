@@ -11,9 +11,6 @@
 name: OIDC Authentication Test
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 # [보안]

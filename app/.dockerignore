@@ -1,0 +1,19 @@
+# [보안/운영 주의] 비밀키/환경변수/State/캐시를 Git 또는 Docker build context에서 제외한다. 새 앱이 추가하는 비밀 파일 패턴은 아래에 추가.
+# [프로젝트별 수정] 소스 폴더 구조 변경 시 제외 규칙이 실제 경로와 맞는지 확인. 비밀 파일 제외 규칙을 임의 삭제하지 않는다.
+
+.git
+.github
+__pycache__
+.pytest_cache
+*.pyc
+*.pyo
+*.log
+.env
+.env.*
+*.pem
+*.key
+*.tfstate
+*.tfvars
+.venv
+venv
+Dockerfile.*
