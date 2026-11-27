@@ -59,7 +59,7 @@ jobs:
           expected = {
               "iss": "https://token.actions.githubusercontent.com",
               "aud": "sts.amazonaws.com",
-              "sub": "repo:olsho33-cloud/eks-migration-platform:ref:refs/heads/main",
+              "sub": "repo:olsho33-cloud@292767241/eks-migration-platform@1474536368:ref:refs/heads/main",
               "repository": "olsho33-cloud/eks-migration-platform",
               "ref": "refs/heads/main"
           }
