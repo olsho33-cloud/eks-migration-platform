@@ -421,52 +421,193 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 동일 Commit 재실행 시 기존 이미지를 재사용한다.
-          # 이미지가 없을 때만 새로 빌드한다.
-          # 권한 오류 등 다른 오류는 무시하지 않는다.
+          # [리소스 참조]
+          # ECR_REPOSITORY: Terraform에서 생성한 ECR 저장소.
+          # IMAGE_TAG: 현재 Git Commit SHA.
+          # IMAGE_URI: 앞선 ECR 검증 단계에서 생성한 이미지 주소.
 
+          # 동일 Commit 이미지가 존재하면 재사용한다.
           if aws ecr describe-images \
             --repository-name "$ECR_REPOSITORY" \
             --image-ids imageTag="$IMAGE_TAG" \
             >/tmp/ecr-image.json 2>/tmp/ecr-error.log
           then
+
             echo "Existing image will be reused"
 
           elif grep -q 'ImageNotFoundException' /tmp/ecr-error.log
           then
 
-            # 실제 파일명은 소문자 dockerfile이다.
-            # Build Context는 app/ 디렉터리다.
+            # ================================================
+            # Docker 이미지 빌드
+            # ================================================
+
+            # [파일 참조]
+            # app/dockerfile: 실제 Dockerfile 경로.
+            # app/: Docker Build Context.
             docker build \
               --platform linux/amd64 \
               -f "$APP_DIRECTORY/dockerfile" \
               -t "$IMAGE_URI" \
               "$APP_DIRECTORY"
 
-            # 컨테이너 실행 테스트.
+            # ================================================
+            # 테스트 환경 설정
+            # ================================================
+
+            CONTAINER_NAME="orders-ci-test"
+            HOST_PORT=15000
+            BASE_URL="http://127.0.0.1:$HOST_PORT"
+
+            # 실패 시 컨테이너 상태와 로그를 출력한 뒤 삭제한다.
+            cleanup() {
+              local exit_code=$?
+
+              trap - EXIT
+
+              if [ "$exit_code" -ne 0 ]; then
+
+                echo "========================================"
+                echo "Container failure diagnostics"
+                echo "========================================"
+
+                docker ps -a \
+                  --filter "name=$CONTAINER_NAME" || true
+
+                docker inspect "$CONTAINER_NAME" \
+                  --format '{{json .State}}' || true
+
+                docker logs --timestamps \
+                  "$CONTAINER_NAME" || true
+
+              fi
+
+              docker rm -f "$CONTAINER_NAME" \
+                >/dev/null 2>&1 || true
+
+              exit "$exit_code"
+            }
+
+            trap cleanup EXIT
+
+            # ================================================
+            # 컨테이너 실행
+            # ================================================
+
+            # [보안]
+            # 테스트 포트는 Runner 내부 localhost에만 노출한다.
+            #
+            # [리소스 참조]
+            # 컨테이너 포트 5000은 Dockerfile의 Gunicorn
+            # --bind 설정 및 Kubernetes containerPort와 일치한다.
+
             docker run -d \
-              --name orders-ci-test \
-              -p 127.0.0.1:5000:5000 \
+              --name "$CONTAINER_NAME" \
+              -p "127.0.0.1:$HOST_PORT:5000" \
               "$IMAGE_URI"
 
-            trap 'docker rm -f orders-ci-test >/dev/null 2>&1 || true' EXIT
+            # ================================================
+            # Gunicorn 시작 및 Readiness 대기
+            # ================================================
+
+            READY=false
+
+            # [환경별 수정]
+            # 최대 30회 검사, 검사 사이 2초 대기.
+            # 각 HTTP 요청에도 Timeout을 설정한다.
+
+            for attempt in $(seq 1 30)
+            do
+
+              echo "Readiness attempt: $attempt/30"
+
+              RUNNING=$(docker inspect \
+                --format '{{.State.Running}}' \
+                "$CONTAINER_NAME")
+
+              # 컨테이너가 종료됐다면 기다리지 않고 실패 처리.
+              if [ "$RUNNING" != "true" ]; then
+                echo "::error::Container stopped unexpectedly"
+                exit 1
+              fi
+
+              # Connection refused, reset, timeout 등
+              # 시작 과정에서 발생할 수 있는 오류를 재시도한다.
+
+              if curl -fsS \
+                --connect-timeout 2 \
+                --max-time 3 \
+                "$BASE_URL/health" \
+                && curl -fsS \
+                --connect-timeout 2 \
+                --max-time 3 \
+                "$BASE_URL/ready"
+              then
+
+                READY=true
+                echo ""
+                echo "Container is ready"
+                break
+
+              fi
+
+              sleep 2
+
+            done
+
+            if [ "$READY" != "true" ]; then
+              echo "::error::Container readiness timeout"
+              exit 1
+            fi
+
+            # ================================================
+            # 실제 API Smoke Test
+            # ================================================
+
+            echo "Testing health endpoint"
 
             curl -fsS \
-              --retry 10 \
-              --retry-connrefused \
-              --retry-delay 2 \
-              http://127.0.0.1:5000/health
+              --connect-timeout 3 \
+              --max-time 10 \
+              "$BASE_URL/health"
 
-            curl -fsS http://127.0.0.1:5000/ready
+            echo ""
+            echo "Testing readiness endpoint"
 
-            curl -fsS http://127.0.0.1:5000/api/v1/orders
+            curl -fsS \
+              --connect-timeout 3 \
+              --max-time 10 \
+              "$BASE_URL/ready"
 
-            # 테스트 성공 후에만 ECR에 Push한다.
+            echo ""
+            echo "Testing orders endpoint"
+
+            curl -fsS \
+              --connect-timeout 3 \
+              --max-time 10 \
+              "$BASE_URL/api/v1/orders"
+
+            echo ""
+            echo "All container smoke tests passed"
+
+            # 정상 실행 로그도 기록한다.
+            docker logs --timestamps "$CONTAINER_NAME"
+
+            # ================================================
+            # ECR 이미지 Push
+            # ================================================
+
+            # 모든 컨테이너 테스트를 통과한 경우에만 실행.
             docker push "$IMAGE_URI"
 
+            echo "ECR image push successful"
+
           else
+
+            # 이미지 미존재 이외의 AWS 오류는 무시하지 않는다.
             cat /tmp/ecr-error.log
             exit 1
+
           fi
 
       - name: Verify pushed image
