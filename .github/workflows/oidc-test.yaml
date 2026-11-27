@@ -1,8 +1,12 @@
 # ============================================================
 # GitHub OIDC Authentication Test
 # ============================================================
-# 실제 GitHub OIDC Claims와 AWS Trust Policy를 비교한다.
-# AWS 리소스를 생성하거나 애플리케이션을 배포하지 않는다.
+# 목적:
+# 실제 GitHub OIDC Claims와 AWS IAM Trust Policy를 비교하고
+# AWS 인증 및 Kubernetes 접근 권한을 검증한다.
+#
+# AWS 리소스 생성, 이미지 Push, 애플리케이션 배포는 하지 않는다.
+# ============================================================
 
 name: OIDC Authentication Test
 
@@ -12,20 +16,64 @@ on:
       - main
   workflow_dispatch:
 
-permissions:
-  contents: read
-  id-token: write
+# [보안]
+# 기본 GitHub Token 권한을 모두 차단한다.
+permissions: {}
+
+env:
+  # [환경별 수정]
+  AWS_REGION: ap-northeast-2
+
+  # [리소스 참조]
+  # 실제 AWS STS에서 확인한 AWS Account ID.
+  EXPECTED_ACCOUNT_ID: "654740195508"
+
+  # [리소스 참조]
+  # Terraform output github_actions_role_arn에서 확인한 값.
+  EXPECTED_ROLE_ARN: arn:aws:iam::654740195508:role/eks-migration-platform-github-deploy
+
+  EXPECTED_ROLE_NAME: eks-migration-platform-github-deploy
+
+  # [프로젝트별 수정]
+  # 실제 GitHub Actions에서 발급된 Immutable Subject.
+  # GitHub 계정 ID 및 Repository ID가 포함된다.
+  # AWS IAM Trust Policy의 sub 값과 정확히 일치해야 한다.
+  EXPECTED_SUB: repo:olsho33-cloud@292767241/eks-migration-platform@1474536368:ref:refs/heads/main
+
+  EXPECTED_REPOSITORY: olsho33-cloud/eks-migration-platform
+  EXPECTED_REF: refs/heads/main
+
+  # [리소스 참조]
+  # Terraform output cluster_name.
+  EKS_CLUSTER_NAME: eks-migration-dev
+
+  # [리소스 참조]
+  # Terraform output ecr_repository_name.
+  ECR_REPOSITORY: eks-migration-platform-orders-api
+
+  # [리소스 참조]
+  # k8s/namespace.yaml의 metadata.name.
+  K8S_NAMESPACE: orders
 
 jobs:
   oidc-test:
+    name: Verify OIDC and AWS Permissions
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
+    permissions:
+      contents: read
+
+      # [보안]
+      # GitHub OIDC Token 발급에 필요한 권한.
+      id-token: write
 
     steps:
 
       # ======================================================
-      # 실제 GitHub OIDC Claims 확인
+      # 1. 실제 GitHub OIDC Claims 확인
       # ======================================================
+
       - name: Inspect actual OIDC claims
         run: |
           python3 <<'PY'
@@ -34,6 +82,7 @@ jobs:
           import base64
           import urllib.request
 
+          # GitHub Actions가 제공하는 OIDC Token 요청 주소.
           url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
           url += "&audience=sts.amazonaws.com"
 
@@ -45,9 +94,13 @@ jobs:
               }
           )
 
+          # GitHub가 실제 발급한 OIDC Token을 가져온다.
           with urllib.request.urlopen(request) as response:
               token = json.load(response)["value"]
 
+          # JWT Payload를 디코딩한다.
+          # 이 작업은 Claims 비교용이며 서명 검증은 아니다.
+          # 실제 Token 검증은 AWS STS에서 수행한다.
           payload = token.split(".")[1]
           payload += "=" * (-len(payload) % 4)
 
@@ -55,17 +108,18 @@ jobs:
               base64.urlsafe_b64decode(payload)
           )
 
-          # 실제 AWS Trust Policy에서 확인한 값.
+          # 실제 AWS Trust Policy 및 프로젝트 설정값.
           expected = {
               "iss": "https://token.actions.githubusercontent.com",
               "aud": "sts.amazonaws.com",
-              "sub": "repo:olsho33-cloud@292767241/eks-migration-platform@1474536368:ref:refs/heads/main",
-              "repository": "olsho33-cloud/eks-migration-platform",
-              "ref": "refs/heads/main"
+              "sub": os.environ["EXPECTED_SUB"],
+              "repository": os.environ["EXPECTED_REPOSITORY"],
+              "ref": os.environ["EXPECTED_REF"]
           }
 
           mismatch = False
 
+          # 모든 Claims의 예상값과 실제값을 비교한다.
           for key, expected_value in expected.items():
               actual_value = claims.get(key)
 
@@ -79,80 +133,299 @@ jobs:
                   print("Result: MISMATCH")
                   mismatch = True
 
-          # 모든 비교 결과를 출력한 후 실패 여부를 결정한다.
-          # 보안을 위해 원본 JWT Token은 출력하지 않는다.
+          # [보안]
+          # 원본 JWT Token은 로그에 출력하지 않는다.
+
           if mismatch:
-              raise SystemExit("OIDC claims mismatch detected")
+              raise SystemExit(
+                  "OIDC claims mismatch detected"
+              )
 
           print("\nAll OIDC claims matched")
           PY
 
       # ======================================================
-      # AWS STS 실제 인증
+      # 2. GitHub Repository Variable 검증
       # ======================================================
+      # 이전 오류를 분석하기 위해 추가한 단계.
+      #
+      # vars.AWS_ROLE_ARN이 비어 있거나 잘못된 경우
+      # AWS 인증을 시도하기 전에 중단한다.
+      # ======================================================
+
+      - name: Verify AWS role variable
+        env:
+          # [리소스 참조]
+          # GitHub Repository Settings
+          # Secrets and variables -> Actions -> Variables
+          ACTUAL_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+
+        run: |
+          set -euo pipefail
+
+          if [ -z "$ACTUAL_ROLE_ARN" ]; then
+            echo "::error::AWS_ROLE_ARN variable is empty"
+            echo "Check GitHub Repository Variables."
+            echo "Do not register it under Secrets."
+            exit 1
+          fi
+
+          echo "Expected: $EXPECTED_ROLE_ARN"
+          echo "Actual:   $ACTUAL_ROLE_ARN"
+
+          if [ "$ACTUAL_ROLE_ARN" != "$EXPECTED_ROLE_ARN" ]; then
+            echo "::error::IAM Role ARN mismatch"
+            exit 1
+          fi
+
+          echo "IAM Role ARN: MATCH"
+
+      # ======================================================
+      # 3. AWS STS OIDC 인증
+      # ======================================================
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v5
         with:
-          # GitHub Repository Variable에서 가져온다.
+          # [리소스 참조]
+          # 위 단계에서 검증한 Repository Variable.
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
 
-          aws-region: ap-northeast-2
+          aws-region: ${{ env.AWS_REGION }}
+
+          # CloudTrail에서 GitHub 인증 세션을 식별한다.
           role-session-name: github-oidc-test
+
+          # [보안]
+          # 임시 자격 증명 유효기간을 15분으로 제한한다.
           role-duration-seconds: 900
+
+          # [보안]
+          # 다른 AWS 계정으로 인증되는 것을 방지한다.
+          allowed-account-ids: ${{ env.EXPECTED_ACCOUNT_ID }}
+
+          # 기존 Runner 환경의 AWS 자격 증명을 제거한다.
+          unset-current-credentials: true
+
+      # ======================================================
+      # 4. 실제 AWS 인증 결과 확인
+      # ======================================================
 
       - name: Verify actual AWS identity
         run: |
+          set -euo pipefail
+
           aws sts get-caller-identity
 
+          ACTUAL_ACCOUNT_ID=$(aws sts get-caller-identity \
+            --query Account \
+            --output text)
+
+          ACTUAL_CALLER_ARN=$(aws sts get-caller-identity \
+            --query Arn \
+            --output text)
+
+          EXPECTED_CALLER_ARN="arn:aws:sts::${EXPECTED_ACCOUNT_ID}:assumed-role/${EXPECTED_ROLE_NAME}/github-oidc-test"
+
+          echo "Expected Account: $EXPECTED_ACCOUNT_ID"
+          echo "Actual Account:   $ACTUAL_ACCOUNT_ID"
+
+          echo "Expected Caller: $EXPECTED_CALLER_ARN"
+          echo "Actual Caller:   $ACTUAL_CALLER_ARN"
+
+          if [ "$ACTUAL_ACCOUNT_ID" != "$EXPECTED_ACCOUNT_ID" ]; then
+            echo "::error::AWS Account ID mismatch"
+            exit 1
+          fi
+
+          if [ "$ACTUAL_CALLER_ARN" != "$EXPECTED_CALLER_ARN" ]; then
+            echo "::error::AWS Caller ARN mismatch"
+            exit 1
+          fi
+
+          echo "AWS identity verification successful"
+
       # ======================================================
-      # 실제 ECR 조회 권한 확인
+      # 5. 실제 ECR 접근 권한 확인
       # ======================================================
+
       - name: Verify ECR access
         run: |
+          set -euo pipefail
+
+          # ECR 인증 Token 발급 권한 확인.
+          # [보안] 발급된 비밀번호는 출력하지 않는다.
+          aws ecr get-login-password \
+            --region "$AWS_REGION" \
+            > /dev/null
+
+          # 대상 ECR Repository 이미지 조회 권한 확인.
           aws ecr describe-images \
-            --repository-name eks-migration-platform-orders-api \
-            --region ap-northeast-2 \
+            --repository-name "$ECR_REPOSITORY" \
+            --region "$AWS_REGION" \
             --query 'imageDetails[].imageTags' \
             --output json
 
+          echo "ECR access verification successful"
+
       # ======================================================
-      # 실제 EKS 조회 권한 확인
+      # 6. 실제 EKS 접근 권한 확인
       # ======================================================
+
       - name: Verify EKS access
         run: |
+          set -euo pipefail
+
           aws eks describe-cluster \
-            --name eks-migration-dev \
-            --region ap-northeast-2 \
+            --name "$EKS_CLUSTER_NAME" \
+            --region "$AWS_REGION" \
             --query 'cluster.{Name:name,Status:status,Version:version}' \
             --output json
 
-      - name: Configure kubeconfig
-        run: |
-          aws eks update-kubeconfig \
-            --name eks-migration-dev \
-            --region ap-northeast-2
+          CLUSTER_STATUS=$(aws eks describe-cluster \
+            --name "$EKS_CLUSTER_NAME" \
+            --region "$AWS_REGION" \
+            --query 'cluster.status' \
+            --output text)
+
+          if [ "$CLUSTER_STATUS" != "ACTIVE" ]; then
+            echo "::error::EKS cluster is not ACTIVE"
+            exit 1
+          fi
+
+          echo "EKS access verification successful"
 
       # ======================================================
-      # 실제 GitHub IAM Role 기반 Kubernetes RBAC 검증
+      # 7. Kubernetes 클라이언트 버전 확인
       # ======================================================
-      - name: Verify Kubernetes permissions
+
+      - name: Verify Kubernetes client version
         run: |
           set -euo pipefail
 
           kubectl version --client
 
-          kubectl auth can-i patch deployments -n orders
-          kubectl auth can-i create secrets -n orders
-          kubectl auth can-i patch services -n orders
-          kubectl auth can-i patch ingresses -n orders
-          kubectl auth can-i patch horizontalpodautoscalers -n orders
+          SERVER_VERSION=$(aws eks describe-cluster \
+            --name "$EKS_CLUSTER_NAME" \
+            --region "$AWS_REGION" \
+            --query 'cluster.version' \
+            --output text)
 
-          kubectl get deployments -n orders
-          kubectl get pods -n orders
+          CLIENT_VERSION=$(kubectl version --client -o json \
+            | python3 -c 'import sys,json; print(json.load(sys.stdin)["clientVersion"]["gitVersion"])')
+
+          echo "EKS Kubernetes version: $SERVER_VERSION"
+          echo "kubectl version: $CLIENT_VERSION"
+
+          # Kubernetes API Server와 kubectl은
+          # 동일한 Major 버전 및 Minor 버전 차이 1 이내를 사용한다.
+          python3 - "$SERVER_VERSION" "$CLIENT_VERSION" <<'PY'
+          import sys
+          import re
+
+          def parse_version(value):
+              match = re.match(r"v?(\d+)\.(\d+)", value)
+              if not match:
+                  raise SystemExit(
+                      f"Invalid Kubernetes version: {value}"
+                  )
+              return tuple(map(int, match.groups()))
+
+          server = parse_version(sys.argv[1])
+          client = parse_version(sys.argv[2])
+
+          if server[0] != client[0] or abs(server[1] - client[1]) > 1:
+              raise SystemExit(
+                  "kubectl and EKS version mismatch"
+              )
+
+          print("Kubernetes client version: compatible")
+          PY
 
       # ======================================================
-      # 과도한 Kubernetes 권한이 없는지 확인
+      # 8. EKS kubeconfig 설정
       # ======================================================
+
+      - name: Configure kubeconfig
+        run: |
+          set -euo pipefail
+
+          # GitHub OIDC로 획득한 임시 AWS 자격 증명을 사용한다.
+          aws eks update-kubeconfig \
+            --name "$EKS_CLUSTER_NAME" \
+            --region "$AWS_REGION"
+
+          kubectl config current-context
+
+      # ======================================================
+      # 9. Kubernetes RBAC 허용 권한 확인
+      # ======================================================
+      # [리소스 참조]
+      # Terraform aws_eks_access_entry.github에서 지정한
+      # orders-deployers 그룹을 사용한다.
+      #
+      # k8s/ci-rbac.yaml의 RoleBinding을 통해
+      # orders-deployer Role 권한을 부여받는다.
+      # ======================================================
+
+      - name: Verify Kubernetes permissions
+        run: |
+          set -euo pipefail
+
+          check_allowed() {
+            local result
+
+            result=$(kubectl auth can-i "$@") || {
+              echo "::error::Permission check failed: $*"
+              exit 1
+            }
+
+            echo "$*: $result"
+
+            if [ "$result" != "yes" ]; then
+              echo "::error::Required permission denied: $*"
+              exit 1
+            fi
+          }
+
+          # Helm이 관리하는 리소스의 CRUD 권한을 검증한다.
+          for resource in \
+            deployments.apps \
+            services \
+            secrets \
+            ingresses.networking.k8s.io \
+            horizontalpodautoscalers.autoscaling
+          do
+            for verb in get list watch create update patch delete
+            do
+              check_allowed "$verb" "$resource" \
+                -n "$K8S_NAMESPACE"
+            done
+          done
+
+          # Helm 배포 상태 확인에 필요한 읽기 권한.
+          for resource in pods replicasets.apps events
+          do
+            for verb in get list watch
+            do
+              check_allowed "$verb" "$resource" \
+                -n "$K8S_NAMESPACE"
+            done
+          done
+
+          # 실제 Kubernetes 리소스 조회.
+          kubectl get deployments \
+            -n "$K8S_NAMESPACE"
+
+          kubectl get pods \
+            -n "$K8S_NAMESPACE"
+
+          echo "Required Kubernetes permissions verified"
+
+      # ======================================================
+      # 10. Kubernetes RBAC 차단 권한 확인
+      # ======================================================
+
       - name: Verify restricted permissions
         run: |
           set -euo pipefail
@@ -162,7 +435,7 @@ jobs:
 
             result=$(kubectl auth can-i "$@") || {
               if [ "$result" != "no" ]; then
-                echo "Authorization check failed"
+                echo "::error::Authorization check failed"
                 exit 1
               fi
             }
@@ -170,11 +443,41 @@ jobs:
             echo "$*: $result"
 
             if [ "$result" != "no" ]; then
-              echo "Unexpected permission detected"
+              echo "::error::Unexpected permission detected"
               exit 1
             fi
           }
 
+          # Cluster 전체 관리 권한이 없어야 한다.
           check_denied delete nodes
+
+          # 다른 Namespace 배포 권한이 없어야 한다.
           check_denied create deployments -n kube-system
+
+          # 다른 Namespace Secret 조회 권한이 없어야 한다.
+          check_denied get secrets -n kube-system
+
+          # 스스로 권한을 확대할 수 없어야 한다.
           check_denied create clusterrolebindings
+
+          check_denied create rolebindings \
+            -n "$K8S_NAMESPACE"
+
+          echo "Restricted Kubernetes permissions verified"
+
+      # ======================================================
+      # 11. 최종 결과
+      # ======================================================
+
+      - name: Authentication test completed
+        run: |
+          echo "========================================"
+          echo "OIDC claims verification: SUCCESS"
+          echo "Repository variable verification: SUCCESS"
+          echo "AWS STS authentication: SUCCESS"
+          echo "AWS identity verification: SUCCESS"
+          echo "ECR access verification: SUCCESS"
+          echo "EKS access verification: SUCCESS"
+          echo "Kubernetes version verification: SUCCESS"
+          echo "Kubernetes RBAC verification: SUCCESS"
+          echo "========================================"
